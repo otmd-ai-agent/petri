@@ -705,6 +705,8 @@ def endpoint_seam(tmp_path, monkeypatch):
                              save_identity=save_identity, environment_values=lambda mapping: nullcontext(),
                              provider_validator=runner.validate_provider)
     monkeypatch.setitem(sys.modules, "scripts.e2e.local_endpoint", module)
+    import scripts.e2e
+    monkeypatch.setattr(scripts.e2e, "local_endpoint", module, raising=False)
     monkeypatch.setenv("PETRI_RUN_LIFECYCLE", "1")
     monkeypatch.setattr(runner, "subprocess", SimpleNamespace(
         Popen=lambda *a, **k: pytest.fail("No inference subprocess is authorized by this test.")))
@@ -756,6 +758,28 @@ def test_resume_rejects_changed_identity_or_effective_yaml_before_child(endpoint
         config_path.write_text(yaml.safe_dump(config))
     with pytest.raises(checks.AcceptanceError, match="identity"):
         runner.main([*args, "--resume"])
+
+
+@pytest.mark.parametrize("changed_arguments", [["--output-mode", "prompted"],
+                                               ["--openai-chat-system-messages", "single"]])
+def test_endpoint_seam_replaces_preimported_real_endpoint(request, monkeypatch, changed_arguments):
+    real_endpoint = pytest.importorskip("scripts.e2e.local_endpoint")
+    import scripts.e2e
+    assert scripts.e2e.local_endpoint is real_endpoint
+    root, module, _ = request.getfixturevalue("endpoint_seam")
+    from scripts.e2e import local_endpoint
+    assert local_endpoint is module and local_endpoint is not real_endpoint
+    assert sys.modules["scripts.e2e.local_endpoint"] is module
+    saved = []
+    save_identity = module.save_identity
+    def observed_save(path, identity, resume=False):
+        saved.append(resume)
+        return save_identity(path, identity, resume=resume)
+    monkeypatch.setattr(module, "save_identity", observed_save)
+    assert runner.main(["run", str(root)]) == 1
+    with pytest.raises(checks.AcceptanceError, match="Run identity differs"):
+        runner.main(["run", str(root), "--resume", *changed_arguments])
+    assert saved == [False, True]
 
 
 def test_output_and_profile_make_distinct_config_hashes(endpoint_seam):
