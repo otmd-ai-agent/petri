@@ -9,6 +9,7 @@ import threading
 import warnings
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+from typing import Protocol, cast
 
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import SpanLimits
@@ -23,6 +24,12 @@ _lock = threading.RLock()
 _providers: dict[str, TracerProvider] = {}
 _active: TracerProvider = NoOpTracerProvider()
 _configurations: dict[str, TelemetryConfig] = {}
+
+
+class _CaptureMetadata(Protocol):
+    """Capture setting attached to Petri-owned SDK providers."""
+
+    _petri_capture_content: bool
 
 
 def _version() -> str:
@@ -98,7 +105,7 @@ def init_telemetry(
                         headers=cfg.otlp.headers,
                     )
                     sdk.add_span_processor(BatchSpanProcessor(exporter))
-                sdk._petri_capture_content = cfg.capture_content
+                cast(_CaptureMetadata, sdk)._petri_capture_content = cfg.capture_content
                 provider = sdk
         except Exception as error:  # noqa: BLE001 — telemetry setup must not stop research
             warnings.warn(
